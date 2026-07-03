@@ -1,6 +1,6 @@
 # Cyrillic Alphabet Trainer
 
-Vibe coded cyrillic alphabet trainer. I've been trying to learn Russian.
+Vibe coded cyrillic alphabet trainer. I've been trying to learn Russian. Just open the html file.
 
 # TODO
 
