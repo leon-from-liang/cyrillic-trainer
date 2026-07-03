@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyrillic Alphabet Trainer</title>
+<style>
+  :root {
+    --bg: #1a1a1a;
+    --cell: #2a2a2a;
+    --text: #eaeaea;
+    --muted: #888;
+    --accent: #6db36d;
+    --wrong: #b35b5b;
+    --border: #3a3a3a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 48px;
+    min-height: 100vh;
+  }
+  h1 { font-size: 1.4rem; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .85rem; margin-bottom: 20px; text-align: center; }
+
+  .bar {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  button {
+    font-size: .95rem;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--cell);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+    border-color: var(--border);
+  }
+
+  .score { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .score b { color: var(--text); }
+
+  /* Prompt / status panel */
+  .prompt {
+    height: 84px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 18px;
+    text-align: center;
+  }
+  .prompt .label { font-size: .8rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+  .prompt .sound { font-size: 2.4rem; font-weight: 700; line-height: 1.1; }
+  .prompt .result { font-size: 1.5rem; font-weight: 600; }
+  .prompt .result small { display: block; font-size: .9rem; font-weight: 400; color: var(--muted); margin-top: 4px; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    max-width: 560px;
+    width: 100%;
+  }
+  .cell {
+    background: var(--cell);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.7rem;
+    cursor: default;
+    transition: background .15s, border-color .15s, transform .05s;
+    user-select: none;
+  }
+  body.playing .cell { cursor: pointer; }
+  body.playing .cell:hover { border-color: var(--accent); }
+  .cell:active { transform: scale(.96); }
+  .cell.correct { background: var(--accent); border-color: var(--accent); color: #10240f; }
+  .cell.wrong { background: var(--wrong); border-color: var(--wrong); color: #2a0f0f; }
+
+  @media (max-width: 480px) {
+    .grid { grid-template-columns: repeat(4, 1fr); }
+    .cell { font-size: 1.4rem; }
+  }
+</style>
+</head>
+<body>
+  <h1>Cyrillic Alphabet Trainer</h1>
+  <div class="sub">You're given a sound — click the matching Russian letter.</div>
+
+  <div class="bar">
+    <button id="startBtn">Start</button>
+    <button id="orderBtn" title="Toggle grid order">Order: A–Я</button>
+    <span class="score"><b id="progress">0</b> / 33 &nbsp;·&nbsp; <span id="timer">0:00</span></span>
+  </div>
+
+  <div class="prompt" id="prompt">
+    <div class="label">Press Start to begin</div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+<script>
+// Each letter: display char + accepted spellings (answers[0] is the one shown as the prompt).
+const LETTERS = [
+  ["А", ["a"]],
+  ["Б", ["b"]],
+  ["В", ["v"]],
+  ["Г", ["g"]],
+  ["Д", ["d"]],
+  ["Е", ["ye"]],
+  ["Ё", ["yo"]],
+  ["Ж", ["zh"]],
+  ["З", ["z"]],
+  ["И", ["i"]],
+  ["Й", ["y (short i)"]],
+  ["К", ["k"]],
+  ["Л", ["l"]],
+  ["М", ["m"]],
+  ["Н", ["n"]],
+  ["О", ["o"]],
+  ["П", ["p"]],
+  ["Р", ["r"]],
+  ["С", ["s"]],
+  ["Т", ["t"]],
+  ["У", ["u"]],
+  ["Ф", ["f"]],
+  ["Х", ["kh"]],
+  ["Ц", ["ts"]],
+  ["Ч", ["ch"]],
+  ["Ш", ["sh"]],
+  ["Щ", ["shch"]],
+  ["Ъ", ["hard sign"]],
+  ["Ы", ["y (as in 'y')"]],
+  ["Ь", ["soft sign"]],
+  ["Э", ["e"]],
+  ["Ю", ["yu"]],
+  ["Я", ["ya"]],
+];
+
+const grid = document.getElementById("grid");
+const startBtn = document.getElementById("startBtn");
+const orderBtn = document.getElementById("orderBtn");
+const progressEl = document.getElementById("progress");
+const timerEl = document.getElementById("timer");
+const promptEl = document.getElementById("prompt");
+
+let cells = [];        // cells[letterIndex] = element
+let queue = [];        // sequence of letter indices to prompt
+let step = 0;          // current position in queue
+let correct = 0;
+let running = false;
+let locked = false;    // brief input lock during feedback
+let seconds = 0;
+let ticker = null;
+let shuffle = false;
+
+function shuffled(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Grid layout order: alphabetical, or randomized when the toggle is on.
+function build() {
+  grid.innerHTML = "";
+  cells = [];
+  const layout = shuffle ? shuffled(LETTERS.map((_, i) => i)) : LETTERS.map((_, i) => i);
+  layout.forEach((i) => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.textContent = LETTERS[i][0];
+    cell.addEventListener("click", () => onPick(i));
+    grid.appendChild(cell);
+    cells[i] = cell;
+  });
+}
+
+function fmt(t) {
+  const m = Math.floor(t / 60), s = t % 60;
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+function showPrompt() {
+  const sound = LETTERS[queue[step]][1][0];
+  promptEl.innerHTML =
+    `<div class="label">Click the letter that sounds like</div>
+     <div class="sound">${sound}</div>`;
+}
+
+function start() {
+  build();
+  queue = shuffled(LETTERS.map((_, i) => i)); // prompt order is always randomized
+  step = 0;
+  correct = 0;
+  seconds = 0;
+  running = true;
+  locked = false;
+  startBtn.disabled = true;
+  startBtn.textContent = "Running…";
+  document.body.classList.add("playing");
+  progressEl.textContent = "0";
+  timerEl.textContent = "0:00";
+  showPrompt();
+  clearInterval(ticker);
+  ticker = setInterval(() => {
+    seconds++;
+    timerEl.textContent = fmt(seconds);
+  }, 1000);
+}
+
+function onPick(letterIndex) {
+  if (!running || locked) return;
+  locked = true;
+  const answer = queue[step];
+  const rightCell = cells[answer];
+
+  if (letterIndex === answer) {
+    correct++;
+    rightCell.classList.add("correct");
+  } else {
+    cells[letterIndex].classList.add("wrong");
+    rightCell.classList.add("correct"); // show the correct letter too
+  }
+
+  setTimeout(() => {
+    rightCell.classList.remove("correct");
+    cells[letterIndex].classList.remove("wrong");
+    step++;
+    progressEl.textContent = step;
+    if (step >= queue.length) finish();
+    else { showPrompt(); locked = false; }
+  }, 550);
+}
+
+function finish() {
+  running = false;
+  clearInterval(ticker);
+  startBtn.disabled = false;
+  startBtn.textContent = "Start";
+  document.body.classList.remove("playing");
+  const pct = Math.round((correct / LETTERS.length) * 100);
+  promptEl.innerHTML =
+    `<div class="result">You scored ${pct}%
+       <small>${correct} / ${LETTERS.length} correct in ${fmt(seconds)} · press Start to play again</small>
+     </div>`;
+}
+
+function stopToIdle() {
+  running = false;
+  locked = false;
+  clearInterval(ticker);
+  startBtn.disabled = false;
+  startBtn.textContent = "Start";
+  document.body.classList.remove("playing");
+  progressEl.textContent = "0";
+  timerEl.textContent = "0:00";
+  promptEl.innerHTML = `<div class="label">Press Start to begin</div>`;
+}
+
+startBtn.addEventListener("click", start);
+orderBtn.addEventListener("click", () => {
+  shuffle = !shuffle;
+  orderBtn.textContent = shuffle ? "Order: Random" : "Order: A–Я";
+  if (running) stopToIdle(); // changing order mid-game ends the round; Start resets from 0
+  build();                   // apply the new layout
+});
+
+build();
+</script>
+</body>
+</html>
